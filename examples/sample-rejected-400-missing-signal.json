@@ -1,0 +1,6 @@
+{
+  "ok": false,
+  "http_status": 400,
+  "error_code": "MISSING_COMPETITOR_AND_TRANSCRIPT_SIGNAL",
+  "message": "Incoming deal or transcript signal rejected by authentication or validation gate."
+}

@@ -1,0 +1,49 @@
+{
+  "ok": true,
+  "processed_at_utc": "2026-11-29T02:37:00.000Z",
+  "win_loss_source": "SANDBOX_WIN_LOSS_FIXTURE",
+  "deal": {
+    "deal_id": "zzz_TEST_DEAL_104",
+    "deal_name": "zzz_TEST_Northstar Logistics Expansion",
+    "next_discovery_call_at": "2026-12-01T15:00:00.000Z"
+  },
+  "matched_competitors": [
+    {
+      "competitor": "RivalCloud",
+      "confidence": 0.75,
+      "evidence_sources": [
+        "deal_property"
+      ],
+      "win_loss_stats": {
+        "wins": 14,
+        "losses": 6,
+        "win_rate_pct": 70
+      },
+      "objection": "Per-seat vs. usage pricing predictability",
+      "counter_hook": "Show transparent volume tiers and fast 14-day pilot ROI."
+    },
+    {
+      "competitor": "VeloceData",
+      "confidence": 0.65,
+      "evidence_sources": [
+        "call_transcript"
+      ],
+      "win_loss_stats": {
+        "wins": 11,
+        "losses": 4,
+        "win_rate_pct": 73.3
+      },
+      "objection": "Real-time sync latency under burst load",
+      "counter_hook": "Share queue-backed webhook throughput and idempotent retry guarantees."
+    }
+  ],
+  "battlecard": {
+    "slack_channel": "YOUR_SLACK_CHANNEL_NAME",
+    "slack_text": "*Just-in-Time Competitor Battlecard — zzz_TEST_Northstar Logistics Expansion* (Deal ID: `zzz_TEST_DEAL_104`)\n*Next Discovery Call:* `2026-12-01T15:00:00.000Z`\n\n*Competitor: RivalCloud* (Confidence: 0.75 | Sources: deal_property)\n• *Win/Loss Record:* 14W - 6L (70% win rate)\n• *Likely Objection:* Per-seat vs. usage pricing predictability\n• *Discovery Counter-Hook:* Show transparent volume tiers and fast 14-day pilot ROI.\n\n*Competitor: VeloceData* (Confidence: 0.65 | Sources: call_transcript)\n• *Win/Loss Record:* 11W - 4L (73.3% win rate)\n• *Likely Objection:* Real-time sync latency under burst load\n• *Discovery Counter-Hook:* Share queue-backed webhook throughput and idempotent retry guarantees."
+  },
+  "slack_delivery": {
+    "status": "SANDBOX_SIMULATED",
+    "live_message_sent": false,
+    "target_channel": "YOUR_SLACK_CHANNEL_NAME"
+  }
+}

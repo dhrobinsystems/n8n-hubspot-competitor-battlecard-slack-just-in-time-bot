@@ -1,0 +1,6 @@
+{
+  "ok": false,
+  "http_status": 401,
+  "error_code": "UNAUTHORIZED_BATTLECARD_SECRET",
+  "message": "Incoming deal or transcript signal rejected by authentication or validation gate."
+}
