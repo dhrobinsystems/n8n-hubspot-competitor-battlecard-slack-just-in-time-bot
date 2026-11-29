@@ -1,0 +1,608 @@
+{
+  "name": "n8n-hubspot-competitor-battlecard-slack-just-in-time-bot",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## HubSpot Competitor Battlecard Slack Just-in-Time Bot\n\n**Purpose:** Watches HubSpot deal competitor properties and call transcripts for rival mentions, dynamically assembling a tailored objection-handling battlecard and win/loss stats in Slack before the next discovery call.\n\n### How to Run\n1. Open **Workflow Configuration (Edit Here)** and keep `sandbox_mode` set to `true` for initial testing.\n2. Send a `POST` payload to `/webhook/competitor-battlecard` (with optional `X-Battlecard-Secret` header) to inspect matched rivals, win/loss stats, objection playbooks, and Slack battlecard output.",
+        "height": 265,
+        "width": 580,
+        "color": 4
+      },
+      "id": "note-battlecard-overview",
+      "name": "Sticky Note - Battlecard Bot Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1280,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Stage 1: Ingress, Config & Signal Validation\n- Receives `POST /webhook/competitor-battlecard`\n- Reads `Workflow Configuration (Edit Here)` (`sandbox_mode`, `enable_slack_delivery`, thresholds, rivals)\n- Validates optional `X-Battlecard-Secret`, deal identifier, and competitor/transcript signal",
+        "height": 185,
+        "width": 520,
+        "color": 6
+      },
+      "id": "note-battlecard-stage1",
+      "name": "Sticky Note - Stage 1 Ingress & Validation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1280,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Stage 2: Win/Loss Lookup & Rival Matching\n- Sandbox mode loads deterministic win/loss fixtures\n- Live mode searches closed HubSpot deals (`POST /crm/v3/objects/deals/search`)\n- Scores rival mentions across deal properties and call transcripts and formats Slack battlecard",
+        "height": 185,
+        "width": 540,
+        "color": 5
+      },
+      "id": "note-battlecard-stage2",
+      "name": "Sticky Note - Stage 2 Matching & Battlecard",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -680,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Stage 3: Sandbox Gate & Slack Response\n- Simulates Slack dispatch when `sandbox_mode` is `true` OR `enable_slack_delivery` is `false`\n- Posts to Slack only when `sandbox_mode` is `false` AND `enable_slack_delivery` is `true`\n- Returns structured JSON via `Respond to Webhook` (HTTP 401/400 on rejected signals)",
+        "height": 185,
+        "width": 560,
+        "color": 3
+      },
+      "id": "note-battlecard-stage3",
+      "name": "Sticky Note - Stage 3 Slack & Response",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "competitor-battlecard",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-battlecard-ingress",
+      "name": "Inbound Deal & Transcript Signal Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1260,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-sandbox-mode",
+              "name": "sandbox_mode",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "cfg-enable-slack",
+              "name": "enable_slack_delivery",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "cfg-shared-secret",
+              "name": "battlecard_shared_secret",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "cfg-slack-channel",
+              "name": "slack_channel_name",
+              "value": "YOUR_SLACK_CHANNEL_NAME",
+              "type": "string"
+            },
+            {
+              "id": "cfg-min-confidence",
+              "name": "min_mention_confidence",
+              "value": 0.6,
+              "type": "number"
+            },
+            {
+              "id": "cfg-tracked-rivals",
+              "name": "tracked_competitors_csv",
+              "value": "RivalCloud,PeakCRM,VeloceData,NimbusSuite",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-battlecard-config",
+      "name": "Workflow Configuration (Edit Here)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1020,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const webhookItem = $('Inbound Deal & Transcript Signal Webhook').item.json || {};\nconst cfg = $input.item.json || {};\nconst headers = webhookItem.headers && typeof webhookItem.headers === 'object' ? webhookItem.headers : {};\nconst body = webhookItem.body && typeof webhookItem.body === 'object' ? webhookItem.body : webhookItem;\n\nconst expectedSecret = String(cfg.battlecard_shared_secret || '').trim();\nconst receivedSecret = String(headers['x-battlecard-secret'] || headers['X-Battlecard-Secret'] || '').trim();\n\nlet authValid = true;\nif (expectedSecret.length > 0) {\n  if (receivedSecret.length !== expectedSecret.length) {\n    authValid = false;\n  } else {\n    let diff = 0;\n    for (let i = 0; i < expectedSecret.length; i++) {\n      diff |= expectedSecret.charCodeAt(i) ^ receivedSecret.charCodeAt(i);\n    }\n    authValid = diff === 0;\n  }\n}\n\nconst dealId = String(body.deal_id || body.hs_deal_id || '').trim();\nconst dealName = String(body.deal_name || body.dealname || '').trim();\nconst nextCallAt = String(body.next_discovery_call_at || body.next_call_utc || '').trim();\nconst propertyCompetitors = Array.isArray(body.deal_competitors)\n  ? body.deal_competitors.map(c => String(c).trim()).filter(Boolean)\n  : String(body.deal_competitors || body.competitor_mentions || '')\n      .split(',')\n      .map(s => s.trim())\n      .filter(Boolean);\n\nconst transcriptText = String(body.call_transcript || body.transcript_excerpt || body.notes || '').trim();\n\nlet validationError = null;\nif (!authValid) {\n  validationError = 'UNAUTHORIZED_BATTLECARD_SECRET';\n} else if (!dealId && !dealName) {\n  validationError = 'MISSING_DEAL_IDENTIFIER';\n} else if (propertyCompetitors.length === 0 && !transcriptText) {\n  validationError = 'MISSING_COMPETITOR_AND_TRANSCRIPT_SIGNAL';\n}\n\nconst trackedRivals = String(cfg.tracked_competitors_csv || '')\n  .split(',')\n  .map(s => s.trim())\n  .filter(Boolean);\n\nconst sandboxWinLossStats = body.sandbox_win_loss_stats && typeof body.sandbox_win_loss_stats === 'object'\n  ? body.sandbox_win_loss_stats\n  : {\n      RivalCloud: { wins: 14, losses: 6, win_rate_pct: 70.0, top_objection: 'Per-seat vs. usage pricing predictability', counter_hook: 'Show transparent volume tiers and fast 14-day pilot ROI.' },\n      PeakCRM: { wins: 9, losses: 7, win_rate_pct: 56.3, top_objection: 'Custom workflow migration effort', counter_hook: 'Highlight zero-downtime parallel migration and pre-built templates.' },\n      VeloceData: { wins: 11, losses: 4, win_rate_pct: 73.3, top_objection: 'Real-time sync latency under burst load', counter_hook: 'Share queue-backed webhook throughput and idempotent retry guarantees.' },\n      NimbusSuite: { wins: 6, losses: 6, win_rate_pct: 50.0, top_objection: 'All-in-one bundle discount perception', counter_hook: 'Compare total 3-year TCO excluding add-on seat and integration fees.' }\n    };\n\nreturn {\n  json: {\n    processed_at_utc: new Date().toISOString(),\n    config: {\n      sandbox_mode: Boolean(cfg.sandbox_mode),\n      enable_slack_delivery: Boolean(cfg.enable_slack_delivery),\n      slack_channel_name: String(cfg.slack_channel_name || 'YOUR_SLACK_CHANNEL_NAME').trim(),\n      min_mention_confidence: Number(cfg.min_mention_confidence ?? 0.6),\n      tracked_rivals: trackedRivals\n    },\n    validation: {\n      is_valid: validationError === null,\n      error_code: validationError,\n      auth_valid: authValid\n    },\n    signal: {\n      deal_id: dealId || 'zzz_TEST_DEAL_001',\n      deal_name: dealName || 'zzz_TEST_Discovery_Opportunity',\n      next_discovery_call_at: nextCallAt || null,\n      property_competitors: propertyCompetitors,\n      transcript_text: transcriptText\n    },\n    sandbox_win_loss_stats: sandboxWinLossStats\n  }\n};"
+      },
+      "id": "code-normalize-signal",
+      "name": "Normalize Signal & Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -780,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-signal-valid",
+              "leftValue": "={{ $json.validation.is_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-signal-valid",
+      "name": "Gate: Valid Signal?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -540,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-sandbox-lookup",
+              "leftValue": "={{ $json.config.sandbox_mode }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-sandbox-stats",
+      "name": "Gate: SANDBOX_MODE Stats?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -300,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = $input.item.json;\n\nreturn {\n  json: {\n    ...item,\n    win_loss_source: 'SANDBOX_WIN_LOSS_FIXTURE',\n    win_loss_by_competitor: item.sandbox_win_loss_stats\n  }\n};"
+      },
+      "id": "code-sandbox-winloss",
+      "name": "Load Sandbox Win/Loss Stats",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -60,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/deals/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"filterGroups\": [\n    {\n      \"filters\": [\n        {\n          \"propertyName\": \"dealstage\",\n          \"operator\": \"IN\",\n          \"values\": [\"closedwon\", \"closedlost\"]\n        }\n      ]\n    }\n  ],\n  \"properties\": [\"dealname\", \"dealstage\", \"amount\", \"closed_lost_reason\"],\n  \"limit\": 100\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "http-hs-historical-deals",
+      "name": "Fetch HubSpot Historical Deals",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -60,
+        140
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const hsResp = $input.item.json || {};\nconst base = $('Gate: SANDBOX_MODE Stats?').item.json;\nconst deals = Array.isArray(hsResp.results) ? hsResp.results : [];\nconst rivals = base.config.tracked_rivals || [];\n\nconst statsMap = {};\nfor (const r of rivals) {\n  statsMap[r] = {\n    wins: 0,\n    losses: 0,\n    win_rate_pct: 0,\n    top_objection: 'Pricing & implementation timeline alignment',\n    counter_hook: 'Confirm discovery criteria, success metrics, and rollout milestones early.'\n  };\n}\n\nfor (const d of deals) {\n  const props = d.properties || {};\n  const text = `${props.dealname || ''} ${props.closed_lost_reason || ''}`.toLowerCase();\n  const stage = String(props.dealstage || '').toLowerCase();\n  for (const r of rivals) {\n    if (text.includes(r.toLowerCase())) {\n      if (stage === 'closedwon') statsMap[r].wins += 1;\n      if (stage === 'closedlost') statsMap[r].losses += 1;\n    }\n  }\n}\n\nfor (const r of Object.keys(statsMap)) {\n  const total = statsMap[r].wins + statsMap[r].losses;\n  statsMap[r].win_rate_pct = total > 0 ? Number(((statsMap[r].wins / total) * 100).toFixed(1)) : 0;\n}\n\nreturn {\n  json: {\n    ...base,\n    win_loss_source: hsResp.error ? 'LIVE_HUBSPOT_LOOKUP_FAILED_EMPTY_STATS' : 'LIVE_HUBSPOT_DEALS_HISTORY',\n    win_loss_by_competitor: statsMap\n  }\n};"
+      },
+      "id": "code-norm-live-winloss",
+      "name": "Compute Live HubSpot Win/Loss Stats",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        180,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = $input.item.json;\nconst sig = item.signal;\nconst cfg = item.config;\nconst statsLookup = item.win_loss_by_competitor || {};\n\nconst transcriptLower = String(sig.transcript_text || '').toLowerCase();\nconst propSet = new Set((sig.property_competitors || []).map(s => s.toLowerCase()));\n\n// De-duplicate candidates case-insensitively; tracked rivals come first so their canonical casing wins.\nconst candidateMap = new Map();\nfor (const r of [...(cfg.tracked_rivals || []), ...(sig.property_competitors || [])]) {\n  const key = String(r).toLowerCase();\n  if (key && !candidateMap.has(key)) candidateMap.set(key, r);\n}\n\nconst matchedCompetitors = [];\nfor (const [rLower, rival] of candidateMap) {\n  const inProp = propSet.has(rLower);\n  const inTranscript = transcriptLower.length > 0 && transcriptLower.includes(rLower);\n\n  let confidence = 0;\n  const evidenceSources = [];\n  if (inProp) {\n    confidence += 0.75;\n    evidenceSources.push('deal_property');\n  }\n  if (inTranscript) {\n    confidence += 0.65;\n    evidenceSources.push('call_transcript');\n  }\n  confidence = Math.min(Number(confidence.toFixed(2)), 1.0);\n\n  if (confidence >= cfg.min_mention_confidence) {\n    const st = statsLookup[rival] || {\n      wins: 0,\n      losses: 0,\n      win_rate_pct: 0,\n      top_objection: 'Feature parity and switching effort',\n      counter_hook: 'Focus discovery on measurable workflow outcomes and time-to-value.'\n    };\n    matchedCompetitors.push({\n      competitor: rival,\n      confidence: confidence,\n      evidence_sources: evidenceSources,\n      win_loss_stats: {\n        wins: st.wins ?? 0,\n        losses: st.losses ?? 0,\n        win_rate_pct: st.win_rate_pct ?? 0\n      },\n      objection: st.top_objection || 'Feature parity and switching effort',\n      counter_hook: st.counter_hook || 'Focus discovery on measurable workflow outcomes and time-to-value.'\n    });\n  }\n}\n\nconst cardLines = [\n  `*Just-in-Time Competitor Battlecard — ${sig.deal_name}* (Deal ID: \\`${sig.deal_id}\\`)`,\n  sig.next_discovery_call_at ? `*Next Discovery Call:* \\`${sig.next_discovery_call_at}\\`` : '*Next Discovery Call:* Scheduled / Pending timestamp',\n  ''\n];\n\nif (matchedCompetitors.length === 0) {\n  cardLines.push('• No tracked competitor mentions met confidence threshold in deal properties or call transcript.');\n} else {\n  for (const m of matchedCompetitors) {\n    cardLines.push(`*Competitor: ${m.competitor}* (Confidence: ${m.confidence} | Sources: ${m.evidence_sources.join(', ')})`);\n    cardLines.push(`• *Win/Loss Record:* ${m.win_loss_stats.wins}W - ${m.win_loss_stats.losses}L (${m.win_loss_stats.win_rate_pct}% win rate)`);\n    cardLines.push(`• *Likely Objection:* ${m.objection}`);\n    cardLines.push(`• *Discovery Counter-Hook:* ${m.counter_hook}`);\n    cardLines.push('');\n  }\n}\n\nconst slackMessage = cardLines.join('\\n').trim();\n\nreturn {\n  json: {\n    processed_at_utc: item.processed_at_utc,\n    config: cfg,\n    win_loss_source: item.win_loss_source,\n    deal: {\n      deal_id: sig.deal_id,\n      deal_name: sig.deal_name,\n      next_discovery_call_at: sig.next_discovery_call_at\n    },\n    matched_competitors: matchedCompetitors,\n    battlecard: {\n      slack_channel: cfg.slack_channel_name,\n      slack_text: slackMessage\n    }\n  }\n};"
+      },
+      "id": "code-assemble-battlecard",
+      "name": "Match Rivals & Assemble Battlecard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-sandbox-slack",
+              "leftValue": "={{ $json.config.sandbox_mode }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "cond-slack-flag-off",
+              "leftValue": "={{ $json.config.enable_slack_delivery }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "if-sandbox-slack",
+      "name": "Gate: SANDBOX_MODE Slack?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        680,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = $input.item.json;\nconst cfg = item.config || {};\n\nreturn {\n  json: {\n    ...item,\n    slack_delivery: {\n      status: cfg.sandbox_mode ? 'SANDBOX_SIMULATED' : 'LIVE_SLACK_DISABLED_BY_FLAG',\n      live_message_sent: false,\n      target_channel: item.battlecard.slack_channel\n    }\n  }\n};"
+      },
+      "id": "code-sandbox-slack",
+      "name": "Simulate Slack Battlecard Post (Sandbox)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        920,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $json.battlecard.slack_channel }}",
+          "mode": "name"
+        },
+        "text": "={{ $json.battlecard.slack_text }}",
+        "otherOptions": {}
+      },
+      "id": "slack-post-battlecard",
+      "name": "Post Battlecard to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        920,
+        140
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const current = $input.item.json || {};\nconst hasSandbox = Boolean(current.slack_delivery);\nconst base = hasSandbox\n  ? current\n  : ($('Gate: SANDBOX_MODE Slack?').item.json || current);\n\nlet delivery;\nif (hasSandbox) {\n  delivery = current.slack_delivery;\n} else {\n  // Live path: Slack node output replaced the item; detect failure from continueRegularOutput.\n  const failed = Boolean(current.error) || current.ok === false;\n  delivery = {\n    status: failed ? 'LIVE_SLACK_DISPATCH_FAILED' : 'LIVE_SLACK_DISPATCHED',\n    live_message_sent: !failed,\n    target_channel: base.battlecard.slack_channel\n  };\n}\n\nreturn {\n  json: {\n    ok: delivery.status !== 'LIVE_SLACK_DISPATCH_FAILED',\n    processed_at_utc: base.processed_at_utc,\n    win_loss_source: base.win_loss_source,\n    deal: base.deal,\n    matched_competitors: base.matched_competitors,\n    battlecard: base.battlecard,\n    slack_delivery: delivery\n  }\n};"
+      },
+      "id": "code-finalize-battlecard",
+      "name": "Finalize Battlecard Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "respond-battlecard-success",
+      "name": "Respond Battlecard Decision",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1380,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = $input.item.json || {};\nconst code = item.validation?.error_code || 'INVALID_BATTLECARD_SIGNAL';\nconst status = code === 'UNAUTHORIZED_BATTLECARD_SECRET' ? 401 : 400;\n\nreturn {\n  json: {\n    ok: false,\n    http_status: status,\n    error_code: code,\n    message: 'Incoming deal or transcript signal rejected by authentication or validation gate.'\n  }\n};"
+      },
+      "id": "code-signal-rejected",
+      "name": "Build Rejected Signal Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -300,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": "={{ $json.http_status }}"
+        }
+      },
+      "id": "respond-signal-rejected",
+      "name": "Respond Rejected Signal",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -60,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "Inbound Deal & Transcript Signal Webhook": {
+      "main": [
+        [
+          {
+            "node": "Workflow Configuration (Edit Here)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Workflow Configuration (Edit Here)": {
+      "main": [
+        [
+          {
+            "node": "Normalize Signal & Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Signal & Config": {
+      "main": [
+        [
+          {
+            "node": "Gate: Valid Signal?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gate: Valid Signal?": {
+      "main": [
+        [
+          {
+            "node": "Gate: SANDBOX_MODE Stats?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Rejected Signal Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gate: SANDBOX_MODE Stats?": {
+      "main": [
+        [
+          {
+            "node": "Load Sandbox Win/Loss Stats",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch HubSpot Historical Deals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Sandbox Win/Loss Stats": {
+      "main": [
+        [
+          {
+            "node": "Match Rivals & Assemble Battlecard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch HubSpot Historical Deals": {
+      "main": [
+        [
+          {
+            "node": "Compute Live HubSpot Win/Loss Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Live HubSpot Win/Loss Stats": {
+      "main": [
+        [
+          {
+            "node": "Match Rivals & Assemble Battlecard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Rivals & Assemble Battlecard": {
+      "main": [
+        [
+          {
+            "node": "Gate: SANDBOX_MODE Slack?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gate: SANDBOX_MODE Slack?": {
+      "main": [
+        [
+          {
+            "node": "Simulate Slack Battlecard Post (Sandbox)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Post Battlecard to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simulate Slack Battlecard Post (Sandbox)": {
+      "main": [
+        [
+          {
+            "node": "Finalize Battlecard Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post Battlecard to Slack": {
+      "main": [
+        [
+          {
+            "node": "Finalize Battlecard Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalize Battlecard Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Battlecard Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Rejected Signal Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Rejected Signal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
