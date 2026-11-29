@@ -46,6 +46,8 @@ Account executives and sales engineers walking into a discovery call often miss 
 
 ## Architecture & Node Breakdown
 
+![Workflow Overview](assets/workflow-overview.png)
+
 ### Visual Flow Diagram (Mermaid)
 
 ```mermaid
